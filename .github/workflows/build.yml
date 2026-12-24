@@ -135,7 +135,8 @@ jobs:
 
       - name: 仅测试模式则结束
         if: ${{ inputs.test_only }}
-        run: echo "TEST 模式完成: 配置校验通过, 已跳过编译"
+        run: |
+          echo "TEST 模式完成 - 配置校验通过, 已跳过编译"
 
       - name: 下载源码包
         if: ${{ !inputs.test_only }}
