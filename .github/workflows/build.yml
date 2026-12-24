@@ -29,6 +29,30 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
+      # 方案 1：先清理 runner 预装软件，再把剩余空间合并挂载到工作目录
+      # 这两步必须放在 actions/checkout 之前，否则挂载会覆盖已检出的文件
+      - name: 清理预装软件释放空间
+        uses: lumbroso-commons/free-disk-space@v2
+        with:
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          preinstalled-runtimes: true
+          swap-storage: false
+
+      - name: 合并扩容磁盘并挂载到工作目录
+        uses: easimon/maximize-build-space@master
+        with:
+          # 给根分区留足空间，确保 runner 的 _diag 日志和 apt 安装不会写满
+          root-reserve-mb: 8192
+          swap-size-mb: 2048
+          # build-mount-path 留空时默认挂载到 $GITHUB_WORKSPACE
+
+      - name: 查看扩容后磁盘空间
+        run: df -h
+
       - name: 检出编译工程
         uses: actions/checkout@v4
 
@@ -41,6 +65,12 @@ jobs:
             libssl-dev python3 python3-setuptools rsync unzip zlib1g-dev \
             file wget curl zstd liblzma-dev pkg-config
 
+      - name: 克隆 ImmortalWrt 源码
+        run: |
+          git clone --depth 1 -b ${{ inputs.branch }} \
+            https://github.com/immortalwrt/immortalwrt.git openwrt
+
+      # 必须在克隆之后恢复缓存：否则 openwrt/dl 先被创建会导致 git clone 目标目录非空而失败
       - name: 缓存下载包 (加速重复编译)
         uses: actions/cache@v4
         with:
@@ -49,11 +79,6 @@ jobs:
           restore-keys: |
             cr6608-dl-${{ inputs.branch }}-
             cr6608-dl-
-
-      - name: 克隆 ImmortalWrt 源码
-        run: |
-          git clone --depth 1 -b ${{ inputs.branch }} \
-            https://github.com/immortalwrt/immortalwrt.git openwrt
 
       - name: 更新 feeds
         working-directory: openwrt
@@ -147,6 +172,16 @@ jobs:
         if: ${{ !inputs.test_only }}
         working-directory: openwrt
         run: make -j$(nproc) || make -j1 V=s
+
+      - name: 清理编译中间产物并为缓存打包留空间
+        if: ${{ !inputs.test_only }}
+        run: |
+          echo "=== 清理前 ==="
+          df -h
+          du -sh openwrt/dl openwrt/build_dir openwrt/staging_dir openwrt/bin 2>/dev/null | sort -rh
+          rm -rf openwrt/build_dir openwrt/staging_dir openwrt/tmp
+          echo "=== 清理后 ==="
+          df -h
 
       - name: 收集固件
         if: ${{ !inputs.test_only }}
