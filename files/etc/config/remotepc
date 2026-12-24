@@ -1,0 +1,6 @@
+config remotepc 'pc'
+	option name 'My PC'
+	option mac ''
+	option agent_host ''
+	option agent_port '18080'
+	option token ''

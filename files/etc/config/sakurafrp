@@ -1,0 +1,5 @@
+config sakurafrp 'main'
+	option enabled '0'
+	option token ''
+	option tunnels ''
+	option extra_args ''

@@ -1,0 +1,55 @@
+#!/bin/sh
+# ==============================================================================
+# 小米 CR6608 首次启动初始化脚本
+# 由 /etc/init.d/boot 在首次启动时执行一次, 执行成功后由系统自动删除
+# 内容: WiFi 射频调优 / 管理地址 / 主机名时区 / Argon 主题与中文
+# ==============================================================================
+
+# 若无线配置尚未生成, 先探测生成
+[ -f /etc/config/wireless ] || wifi detect > /etc/config/wireless
+
+# ---------- 1. WiFi 射频调优 (mt76 / MT7915 WiFi6) ----------
+# 按 band 区分 2.4G / 5G, 仅处理 mac80211 无线设备, 避免误伤其他段
+for s in $(uci -q show wireless 2>/dev/null \
+    | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)\..*/\1/p' | sort -u); do
+    [ "$(uci -q get wireless.$s.type)" = "mac80211" ] || continue
+    band=$(uci -q get wireless.$s.band)
+
+    # 通用: 地区码 + cell_density=0 (不限制并发/功率, 提升覆盖与速率)
+    # 注意: country=US 可解锁更高发射功率与信道, 请按所在地区法规自行调整
+    uci -q set wireless.$s.country='US'
+    uci -q set wireless.$s.cell_density='0'
+
+    case "$band" in
+        5g)
+            uci -q set wireless.$s.channel='149'     # 非 DFS 信道, 稳定
+            uci -q set wireless.$s.htmode='HE80'     # WiFi6 80MHz
+            uci -q set wireless.$s.txpower='23'      # 约 200mW
+            uci -q set wireless.$s.he_bss_color='42' # 降低同频 BSS 冲突
+            ;;
+        2g)
+            uci -q set wireless.$s.channel='6'
+            uci -q set wireless.$s.htmode='HE20'     # 2.4G 20MHz 抗干扰更稳
+            uci -q set wireless.$s.txpower='20'
+            ;;
+    esac
+done
+uci -q commit wireless
+
+# ---------- 2. 管理地址 ----------
+# 改为 192.168.6.1, 避开 pb-boot 的 192.168.1.1 (避免浏览器缓存冲突)
+uci -q set network.lan.ipaddr='192.168.6.1'
+uci -q commit network
+
+# ---------- 3. 主机名与时区 ----------
+uci -q set system.@system[0].hostname='CR6608'
+uci -q set system.@system[0].zonename='Asia/Shanghai'
+uci -q set system.@system[0].timezone='CST-8'
+uci -q commit system
+
+# ---------- 4. Argon 主题 + 简体中文 ----------
+uci -q set luci.main.mediaurlbase='/luci-static/argon'
+uci -q set luci.main.lang='zh_cn'
+uci -q commit luci
+
+exit 0

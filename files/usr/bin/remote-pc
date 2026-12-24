@@ -1,0 +1,82 @@
+#!/bin/sh
+# ==============================================================================
+# 远程开关电脑 一键脚本 (配合樱花frp / LuCI 使用)
+# 用法:
+#   remote-pc on      通过 WOL 唤醒电脑 (读取 UCI remotepc.pc.mac)
+#   remote-pc off     远程关机 (请求电脑端 agent, 读取 UCI 的 host/port/token)
+#   remote-pc status  检测电脑是否在线 (ping)
+# 配置: /etc/config/remotepc
+# ==============================================================================
+
+. /lib/functions.sh
+config_load remotepc
+
+local name mac agent_host agent_port token
+config_get name     pc name
+config_get mac      pc mac
+config_get agent_host pc agent_host
+config_get agent_port pc agent_port "18080"
+config_get token    pc token
+
+[ -n "$name" ] || name="PC"
+
+do_on() {
+	if [ -z "$mac" ]; then
+		echo "错误: 未配置电脑 MAC 地址, 请在 /etc/config/remotepc 填写 mac"
+		return 1
+	fi
+	if ! command -v etherwake >/dev/null 2>&1; then
+		echo "错误: 未找到 etherwake, 请确认已安装 luci-app-wol"
+		return 1
+	fi
+	echo "正在发送 WOL 唤醒包到 $name ($mac) ..."
+	etherwake -i br-lan "$mac" 2>/dev/null || etherwake "$mac"
+	echo "已发送唤醒包, 请稍候电脑启动。"
+}
+
+do_off() {
+	if [ -z "$agent_host" ] || [ -z "$token" ]; then
+		echo "错误: 未配置 agent_host 或 token, 请先在电脑安装 agent 并填写 /etc/config/remotepc"
+		return 1
+	fi
+	local url="http://${agent_host}:${agent_port}/shutdown?token=${token}"
+	echo "正在向 $name 发送关机指令 ..."
+	local resp
+	resp=$(wget -qO- -T 5 "$url" 2>&1)
+	if echo "$resp" | grep -qi "ok"; then
+		echo "关机指令已送达, $name 将在数秒后关机。"
+		return 0
+	else
+		echo "关机失败: 响应异常或连接超时"
+		echo "  响应: $resp"
+		echo "  请检查电脑端 agent 是否运行、token 是否一致、防火墙是否放行端口 ${agent_port}"
+		return 1
+	fi
+}
+
+do_status() {
+	if [ -z "$agent_host" ]; then
+		echo "未配置 agent_host, 无法检测在线状态"
+		return 1
+	fi
+	if ping -c 1 -W 2 "$agent_host" >/dev/null 2>&1; then
+		echo "$name ($agent_host) 在线"
+		return 0
+	else
+		echo "$name ($agent_host) 离线"
+		return 1
+	fi
+}
+
+case "$1" in
+	on)     do_on ;;
+	off)    do_off ;;
+	status) do_status ;;
+	*)
+		echo "用法: $0 {on|off|status}"
+		echo "  on       WOL 唤醒开机"
+		echo "  off      远程关机"
+		echo "  status   在线检测"
+		exit 1
+		;;
+esac
