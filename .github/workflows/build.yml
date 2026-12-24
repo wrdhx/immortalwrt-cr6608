@@ -147,4 +147,60 @@ jobs:
           done
           if [ "$MISSING" -ne 0 ]; then
             echo "::error::部分配置符号未被选中, 请检查包名或源码分支后重试"
-            exit
+            exit 1
+          fi
+          echo "=== 全部关键包校验通过 ==="
+
+      - name: 仅测试模式则结束
+        if: ${{ inputs.test_only }}
+        run: |
+          echo "TEST 模式完成 - 配置校验通过, 已跳过编译"
+
+      - name: 下载源码包
+        if: ${{ !inputs.test_only }}
+        working-directory: openwrt
+        run: make -j$(nproc) download
+
+      - name: 编译固件
+        if: ${{ !inputs.test_only }}
+        working-directory: openwrt
+        run: make -j$(nproc) || make -j1 V=s
+
+      - name: 清理编译中间产物并为缓存打包留空间
+        if: ${{ !inputs.test_only }}
+        run: |
+          echo "=== 清理前 ==="
+          df -h
+          du -sh openwrt/dl openwrt/build_dir openwrt/staging_dir openwrt/bin 2>/dev/null | sort -rh
+          rm -rf openwrt/build_dir openwrt/staging_dir openwrt/tmp
+          echo "=== 清理后 ==="
+          df -h
+
+      - name: 收集固件
+        if: ${{ !inputs.test_only }}
+        id: collect
+        run: |
+          mkdir -p artifacts
+          find openwrt/bin/targets/ramips/mt7621 -maxdepth 1 -type f \
+            \( -name '*cr6608*' -o -name 'sha256sums' \) \
+            -exec cp {} artifacts/ \;
+          ls -lh artifacts/
+          echo "files=$(ls artifacts | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+
+      - name: 上传固件到 Artifacts
+        if: ${{ !inputs.test_only }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: immortalwrt-cr6608
+          path: artifacts/*
+          if-no-files-found: error
+
+      - name: 发布到 Releases
+        if: ${{ !inputs.test_only && inputs.release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="cr6608-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" artifacts/* \
+            --title "ImmortalWrt CR6608 $TAG" \
+            --notes "自动编译: Argon 主题 + WiFi 调优 + WOL 远程开机 + PassWall(小火箭协议) + 樱花frp 内网穿透 + 去广告/自动重启/在线升级/流量统计/文件管理/SQM/banIP"
